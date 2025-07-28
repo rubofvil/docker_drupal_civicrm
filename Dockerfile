@@ -1,36 +1,11 @@
 FROM php:8.2-apache
-# Install apt packages
-#
-# Required for php extensions
-# * gd: libpng-dev, libjpeg62-turbo-dev
-# * imagick: libmagickwand-dev
-# * imap: libc-client-dev, libkrb5-dev
-# * intl: libicu-dev
-# * soap: libxml2-dev
-# * zip: libzip-dev
-#
-# Used in the build process
-# * git
-# * nodejs
-# * sudo
-# * unzip
-# * zip
-#
-# Other Utilities
-# * bash-completion
-# * iproute2 (required to get host ip from container)
-# * msmtp-mta (for routing mail to maildev)
-# * rsync
-# * nano
-# * vim
-# * less
 
+# Install apt packages
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
-  apt-transport-https
-
-  RUN curl -sL https://deb.nodesource.com/setup_14.x | bash - \
-    && apt-get update \
+  apt-transport-https \
+  && curl -sL https://deb.nodesource.com/setup_14.x | bash - \
+  && apt-get update \
   && apt-get install -y --no-install-recommends \
   bash-completion \
   default-mysql-client \
@@ -38,11 +13,13 @@ RUN apt-get update \
   iproute2 \
   libc-client-dev \
   libicu-dev \
+  libfreetype6-dev \
   libjpeg62-turbo-dev \
   libkrb5-dev \
   libmagickwand-dev \
   libpng-dev \
   libxml2-dev \
+  libwebp-dev \
   libzip-dev \
   msmtp-mta \
   nano \
@@ -58,12 +35,11 @@ RUN apt-get update \
   telnet \
   ssh-client \
   jq \
-  && rm -r /var/lib/apt/lists/*
+  && rm -rf /var/lib/apt/lists/*
 
-# Install php extensions (curl, json, mbstring, openssl, posix, phar
-# are installed already and don't need to be specified here)
+# Install php extensions
 RUN docker-php-ext-install bcmath \
-  && docker-php-ext-configure gd \
+  && docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp \
   && docker-php-ext-install gd \
   && docker-php-ext-install gettext \
   && docker-php-ext-configure imap --with-kerberos --with-imap-ssl \
@@ -76,100 +52,65 @@ RUN docker-php-ext-install bcmath \
   && docker-php-ext-install zip \
   && docker-php-ext-install filter
 
-# Install and enable imagick PECL extensions
-RUN pecl install imagick \
+# Install PECL extensions
+RUN pecl install imagick xdebug \
   && docker-php-ext-enable imagick
 
-# Install xdebug PECL extension
-RUN pecl install xdebug\
-    && docker-php-ext-enable xdebug
+# Enable Apache modules
+RUN a2enmod rewrite headers
 
-RUN a2enmod rewrite
+# Create directories
+RUN mkdir -p .amp/apache.d .cache/bower .composer .drush .npm
 
-RUN a2enmod headers
-
-# Need to create this before we configure apache, otherwise it will complain
-RUN mkdir -p .amp/apache.d
-
-RUN mkdir -p .cache/bower
-
-RUN mkdir .composer
-
-RUN mkdir .drush
-
-RUN mkdir .npm
-
+# Copy configuration files
 COPY php.ini /usr/local/etc/php/conf.d/php.ini
-
 COPY 000-default.conf /etc/apache2/conf-enabled/
 
-USER root
+# Install Composer and tools
+RUN curl -sS https://getcomposer.org/installer | php \
+  && mv composer.phar /usr/local/bin/composer \
+  && composer global require drush/drush:8.* phpunit/phpunit
 
-COPY ./docker-civicrm-entrypoint /usr/local/bin
-
-## Add drush, the next releases(8) of drush not working
-RUN curl -sS https://getcomposer.org/installer | php
-RUN mv composer.phar /usr/local/bin/composer
-RUN composer global require drush/drush:8.*
-RUN echo 'export PATH="$HOME/.composer/vendor/drush/drush:$PATH"' >> /root/.bashrc
-
-## Add PHPUnit
-RUN composer global require "phpunit/phpunit"
-ENV PATH /root/.composer/vendor/bin:$PATH
+ENV PATH="/root/.composer/vendor/bin:${PATH}"
 RUN ln -s /root/.composer/vendor/bin/phpunit /usr/bin/phpunit
 
-## Colors
+# Add bash aliases
+RUN echo 'export PATH="$HOME/.composer/vendor/drush/drush:$PATH"' >> /root/.bashrc \
+  && echo "alias ll='ls -alF --color=auto'" >> /root/.bashrc \
+  && echo "alias la='ls -A'" >> /root/.bashrc \
+  && echo "alias l='ls -CF'" >> /root/.bashrc
 
-RUN echo "" >> /root/.bashrc
-RUN echo "" >> /root/.bashrc
-RUN echo "alias ll='ls -alF --color=auto'" >> /root/.bashrc
-RUN echo "alias la='ls -A'" >> /root/.bashrc
-RUN echo "alias l='ls -CF'" >> /root/.bashrc
-
-## Add civicrm_buildkit
+# Install buildkit
 WORKDIR /buildkit
-
 ENV PATH="/buildkit/bin:${PATH}"
 
-RUN git init . \
-    && git remote add origin https://github.com/rubofvil/civicrm-buildkit.git \
-    && git pull origin master
+RUN git clone https://github.com/rubofvil/civicrm-buildkit.git . \
+  && git clone https://github.com/squizlabs/PHP_CodeSniffer \
+  && git clone https://github.com/civicrm/coder.git
 
-RUN git clone https://github.com/squizlabs/PHP_CodeSniffer
-
+# Install PHP CodeSniffer
 WORKDIR /tmp
-RUN curl -OL https://squizlabs.github.io/PHP_CodeSniffer/phpcs.phar && \
-    cp /tmp/phpcs.phar /usr/local/bin/phpcs && \
-    chmod +x /usr/local/bin/phpcs
+RUN curl -OL https://squizlabs.github.io/PHP_CodeSniffer/phpcs.phar \
+  && cp phpcs.phar /usr/local/bin/phpcs \
+  && chmod +x /usr/local/bin/phpcs
 
 WORKDIR /buildkit
-
-RUN git clone https://github.com/civicrm/coder.git
 RUN phpcs --config-set installed_paths /buildkit/coder/coder_sniffer
 
-USER root
+# Install CiviCRM tools
+RUN curl -LsS https://download.civicrm.org/cv/cv.phar -o /usr/local/bin/cv \
+  && curl -LsS https://download.civicrm.org/civix/civix.phar -o /usr/local/bin/civix \
+  && curl https://drupalconsole.com/installer -L -o /usr/local/bin/drupal \
+  && chmod +x /usr/local/bin/cv /usr/local/bin/civix /usr/local/bin/drupal
 
-COPY ./docker-civicrm-entrypoint /usr/local/bin
+# Remove xdebug config (if not needed in production)
+RUN rm -f /usr/local/etc/php/conf.d/docker-php-ext-xdebug.ini
 
-RUN chmod u+x /usr/local/bin/docker-civicrm-entrypoint
-
-ENTRYPOINT [ "docker-civicrm-entrypoint" ]
-
-CMD ["apache2-foreground"]
-
-RUN rm /usr/local/etc/php/conf.d/docker-php-ext-xdebug.ini
-
-## Install cv
-RUN sudo curl -LsS https://download.civicrm.org/cv/cv.phar -o /usr/local/bin/cv
-RUN sudo chmod +x /usr/local/bin/cv
-
-## Install civix
-RUN sudo curl -LsS https://download.civicrm.org/civix/civix.phar -o /usr/local/bin/civix
-RUN sudo chmod +x /usr/local/bin/civix
-
-## Install drupal console
-RUN curl https://drupalconsole.com/installer -L -o drupal.phar
-RUN mv drupal.phar /usr/local/bin/drupal
-RUN chmod +x /usr/local/bin/drupal
+# Copy and set entrypoint
+COPY ./docker-civicrm-entrypoint /usr/local/bin/
+RUN chmod +x /usr/local/bin/docker-civicrm-entrypoint
 
 WORKDIR /var/www/html
+
+ENTRYPOINT ["docker-civicrm-entrypoint"]
+CMD ["apache2-foreground"]
