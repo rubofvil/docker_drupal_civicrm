@@ -1,0 +1,1 @@
+{"version":1,"defects":[],"times":{"Drupal\\solana_contracts\\Tests\\Unit\\ContractAccessControlHandlerTest::testAdminAccess":0.02,"Drupal\\solana_contracts\\Tests\\Unit\\ContractAccessControlHandlerTest::testViewAccessForParty":0.007,"Drupal\\solana_contracts\\Tests\\Unit\\ContractAccessControlHandlerTest::testViewAccessForNonParty":0}}

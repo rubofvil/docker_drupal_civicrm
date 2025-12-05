@@ -1,0 +1,7 @@
+solana-web3:
+  version: 1.x
+  js:
+    https://cdn.jsdelivr.net/npm/@solana/web3.js@latest/lib/index.iife.min.js: { type: external, minified: true }
+    js/solana_contracts.js: {}
+  dependencies:
+    - core/drupal

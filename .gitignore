@@ -1,7 +1,8 @@
 .env
 html/
-composer.json
-composer.lock
+# composer.json
+# composer.lock
 .vscode/
 tmp/
 mysql/
+solana_contracts/vendor
